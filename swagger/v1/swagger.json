@@ -1,0 +1,255 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "МИС Трекер Задач Персонала API",
+    "version": "v1",
+    "description": "Профессиональная интерактивная документация REST API модуля трекера рабочих задач для медицинского и административного персонала. Поддерживает работу с повторяющимися шаблонами задач (виртуальная сетка) и точечными исключениями дат."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "Локальное Docker-окружение"
+    }
+  ],
+  "tags": [
+    { "name": "Календарь Задач", "description": "Расчет и генерация сетки задач на лету" },
+    { "name": "Шаблоны Задач (CRUD)", "description": "Управление правилами периодичности задач" },
+    { "name": "Состояния Экземпляров", "description": "Фиксация факта выполнения и отрыв от расписания" },
+    { "name": "Управление Тегами", "description": "Глобальный справочник тегов МИС" }
+  ],
+  "paths": {    "/api/v1/task_templates/instances": {
+      "get": {
+        "tags": ["Календарь Задач"],
+        "summary": "Генерация сетки календаря персонала",
+        "description": "Рассчитывает расписание задач для запрашиваемого окна дат в оперативной памяти и склеивает результаты с точечными изменениями состояний из БД.",
+        "parameters": [
+          { "name": "start_date", "in": "query", "required": true, "schema": { "type": "string", "format": "date", "example": "2026-06-15" }, "description": "Дата начала периода" },
+          { "name": "end_date", "in": "query", "required": true, "schema": { "type": "string", "format": "date", "example": "2026-06-21" }, "description": "Дата окончания периода" },
+          { "name": "status", "in": "query", "required": false, "schema": { "type": "string", "enum": ["pending", "completed", "cancelled", "rescheduled"], "example": "pending" }, "description": "Фильтрация сгенерированной сетки по статусу" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Сетка задач успешно сгенерирована",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/GeneratedTask" } }
+              }
+            }
+          },
+          "400": { "description": "Отсутствуют обязательные параметры дат (start_date/end_date)" }
+        }
+      }
+    },
+    "/api/v1/task_templates": {
+      "get": {
+        "tags": ["Шаблоны Задач (CRUD)"],
+        "summary": "Список всех шаблонов задач",
+        "responses": {
+          "200": {
+            "description": "Успешный ответ со списком шаблонов и их тегов",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/TaskTemplate" } }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Шаблоны Задач (CRUD)"],
+        "summary": "Создание нового шаблона периодической задачи",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TaskTemplateInput" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Шаблон успешно создан",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskTemplate" } } }
+          },
+          "422": { "description": "Ошибка валидации параметров или JSONB-структуры правил" }
+        }
+      }
+    },
+    "/api/v1/task_templates/{id}": {
+      "get": {
+        "tags": ["Шаблоны Задач (CRUD)"],
+        "summary": "Получить шаблон по ID",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskTemplate" } } }
+          },
+          "404": { "description": "Шаблон задачи не найден" }
+        }
+      },
+      "patch": {
+        "tags": ["Шаблоны Задач (CRUD)"],
+        "summary": "Обновить данные шаблона и его теги",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskTemplateInput" } } }
+        },
+        "responses": {
+          "200": {
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskTemplate" } } }
+          },
+          "422": { "description": "Ошибка валидации" }
+        }
+      },
+      "delete": {
+        "tags": ["Шаблоны Задач (CRUD)"],
+        "summary": "Удалить шаблон задачи",
+        "description": "Каскадно удаляет шаблон и все физически связанные с ним изменения дней (task_instances).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "204": { "description": "Шаблон успешно удален (No Content)" }
+        }
+      }
+    },
+    "/api/v1/task_templates/{task_template_id}/task_instances/{date}": {
+      "post": {
+        "tags": ["Состояния Экземпляров"],
+        "summary": "Идемпотентное изменение статуса конкретного дня",
+        "description": "Принимает дату в URL. Если это первый клик врача — создает строку в БД. Если повторный — обновляет существующую.",
+        "parameters": [
+          { "name": "task_template_id", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "name": "date", "in": "path", "required": true, "schema": { "type": "string", "format": "date", "example": "2026-06-16" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "task_instance": {
+                    "type": "object",
+                    "properties": {
+                      "status": { "type": "string", "enum": ["completed", "cancelled", "rescheduled"], "example": "rescheduled" },
+                      "custom_time": { "type": "string", "example": "14:45", "description": "Используется для отрыва от расписания (Шаг 1.2.3)" }
+                    },
+                    "required": ["status"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Статус успешно изменен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "integer" },
+                    "task_template_id": { "type": "integer" },
+                    "date": { "type": "string" },
+                    "status": { "type": "string" },
+                    "custom_time": { "type": "string", "nullable": true }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tags": {
+      "post": {
+        "tags": ["Управление Тегами"],
+        "summary": "Создать новый кастомный тег",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "name": { "type": "string", "example": "реанимация" } },
+                "required": ["name"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Тег создан" }
+        }
+      }
+    },
+    "/api/v1/tags/{name}": {
+      "delete": {
+        "tags": ["Управление Тегами"],
+        "summary": "Удалить кастомный тег по его имени",
+        "description": "Запускает триггер защиты. Если имя совпадает с 'операции', 'отчетность' или 'звонок' — вернет ошибку 422.",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string", "example": "операции" } }],
+        "responses": {
+          "204": { "description": "Кастомный тег успешно удален" },
+          "422": { "description": "Попытка удаления системного тега заблокирована коллбеком" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "TaskTemplate": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "example": 1 },
+          "title": { "type": "string", "example": "Вечерний обход кардиологии" },
+          "description": { "type": "string", "example": "Проверить пульс и давление у пациентов" },
+          "recurrence_type": { "type": "string", "example": "daily" },
+          "start_date": { "type": "string", "format": "date", "example": "2026-06-01" },
+          "end_date": { "type": "string", "format": "date", "nullable": true, "example": null },
+          "recurrence_params": { "type": "object", "example": { "every_n_days": 1 } },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "integer" },
+                "name": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "TaskTemplateInput": {
+        "type": "object",
+        "properties": {
+          "task_template": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string", "example": "Инвентаризация" },
+              "description": { "type": "string", "example": "Учет наркотических анальгетиков" },
+              "recurrence_type": { "type": "string", "enum": ["single", "daily", "monthly", "specific_dates", "parity"], "example": "parity" },
+              "start_date": { "type": "string", "format": "date", "example": "2026-06-15" },
+              "recurrence_params": { "type": "object", "example": { "kind": "even" }, "description": "Специфичные параметры для каждого типа повторения" },
+              "tags": { "type": "array", "items": { "type": "string" }, "example": ["отчетность", "срочно"] }
+            },
+            "required": ["title", "recurrence_type", "start_date"]
+          }
+        }
+      },
+      "GeneratedTask": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "nullable": true, "example": null, "description": "ID из таблицы task_instances, если статус изменен. Null, если задача виртуальная." },
+          "task_template_id": { "type": "integer", "example": 12 },
+          "title": { "type": "string", "example": "Вечерний обход кардиологии" },
+          "description": { "type": "string", "example": "Проверить пульс" },
+          "date": { "type": "string", "format": "date", "example": "2026-06-16" },
+          "status": { "type": "string", "example": "pending" },
+          "custom_time": { "type": "string", "nullable": true, "example": "18:00" },
+          "tags": { "type": "array", "items": { "type": "string" }, "example": ["операции"] }
+        }
+      }
+    }
+  }
+}

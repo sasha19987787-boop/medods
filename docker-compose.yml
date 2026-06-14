@@ -1,0 +1,40 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: med_tracker_db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: med_task_tracker_development
+    ports:
+      # ИСПРАВЛЕНО: Занимаем свободный порт 5433 на вашем ПК, 
+      # перенаправляя трафик во внутренний порт контейнера 5432
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build: .
+    container_name: med_tracker_api
+    command: bash -c "rm -f tmp/pids/server.pid && rails db:prepare && rails db:seed && rails server -b 0.0.0.0"
+    environment:
+      # Важно: Rails внутри сети Docker стучится на внутренний порт СУБД 5432!
+      DATABASE_URL: postgresql://postgres:password@db:5432/med_task_tracker_development
+      RAILS_ENV: development
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

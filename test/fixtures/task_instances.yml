@@ -1,0 +1,13 @@
+# Read about fixtures at https://api.rubyonrails.org/classes/ActiveRecord/FixtureSet.html
+
+one:
+  task_template: one
+  date: 2026-06-14
+  status: 1
+  custom_time: 2026-06-14 13:39:30
+
+two:
+  task_template: two
+  date: 2026-06-14
+  status: 1
+  custom_time: 2026-06-14 13:39:30
